@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="SteamNFCLauncher"
+    Publisher="CN=YourPublisherName"
+    Version="2.0.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Steam NFC Launcher</DisplayName>
+    <PublisherDisplayName>Your Name</PublisherDisplayName>
+    <Description>Launch Steam games by tapping physical NFC cards on your phone.</Description>
+    <Logo>assets\icon.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily
+      Name="Windows.Desktop"
+      MinVersion="10.0.17763.0"
+      MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="SteamNFCLauncher"
+      Executable="SteamNFCLauncher.exe"
+      EntryPoint="Windows.FullTrustApplication">
+
+      <uap:VisualElements
+        DisplayName="Steam NFC Launcher"
+        Description="Launch Steam games with NFC cards"
+        BackgroundColor="transparent"
+        Square150x150Logo="assets\icon.png"
+        Square44x44Logo="assets\icon-small.png">
+        <uap:DefaultTile ShortName="Steam NFC" />
+        <uap:SplashScreen Image="assets\splash.png" />
+      </uap:VisualElements>
+
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!--
+      internetClient: outbound WebSocket connection to the cloud server
+      runFullTrust:   required for os.startfile() (steam:// URI) and tray icon
+    -->
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+
+</Package>
