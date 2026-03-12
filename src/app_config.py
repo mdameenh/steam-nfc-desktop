@@ -15,7 +15,7 @@ logger = logging.getLogger("SteamNFCDesktop")
 
 # The cloud server URL — change this to your deployed domain.
 # Can also be overridden by an env variable STEAM_NFC_SERVER.
-DEFAULT_SERVER = os.environ.get("STEAM_NFC_SERVER", "https://your-server.railway.app")
+DEFAULT_SERVER = os.environ.get("STEAM_NFC_SERVER", "https://steamcard.up.railway.app/")
 
 
 class AppConfig:
