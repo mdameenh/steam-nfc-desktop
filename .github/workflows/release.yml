@@ -1,0 +1,92 @@
+name: Build & Release
+
+# Triggers:
+#   • Push a version tag:  git tag v1.0.0 && git push origin v1.0.0
+#   • Workflow dispatch (manual run from GitHub Actions UI)
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build SteamCard.exe
+    runs-on: windows-latest
+
+    steps:
+      # ── Checkout ──────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── Python ────────────────────────────────────────────────────────
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      # ── Dependencies ──────────────────────────────────────────────────
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      # ── Build ─────────────────────────────────────────────────────────
+      - name: Generate icon assets
+        run: python src/make_icon.py
+
+      - name: Build standalone exe
+        run: |
+          python -m PyInstaller `
+            --noconfirm `
+            --onefile `
+            --windowed `
+            --name "SteamCard" `
+            --icon "assets\icon.ico" `
+            --hidden-import pystray._win32 `
+            --hidden-import PIL._tkinter_finder `
+            --hidden-import qrcode.image.pil `
+            --hidden-import websockets `
+            --add-data "assets;assets" `
+            src\main.py
+
+      # ── Upload artifact (every build) ─────────────────────────────────
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SteamCard-exe
+          path: dist\SteamCard.exe
+          retention-days: 30
+
+      # ── GitHub Release (only on version tags) ─────────────────────────
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Steam Card ${{ github.ref_name }}"
+          body: |
+            ## Steam Card Desktop ${{ github.ref_name }}
+
+            ### Download
+            Download **SteamCard.exe** below — no installer needed, just run it.
+
+            ### Requirements
+            - Windows 10 or later
+            - Steam installed and running
+            - Internet connection (to reach the cloud server)
+
+            ### First run
+            1. Double-click `SteamCard.exe`
+            2. A tray icon appears — double-click it to open the status window
+            3. Scan the QR code with the Steam Card mobile web app
+            4. Tap an NFC card to launch a game
+
+            ### Changelog
+            See [CHANGELOG.md](CHANGELOG.md) for details.
+          files: dist\SteamCard.exe
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
