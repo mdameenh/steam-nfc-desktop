@@ -15,7 +15,7 @@ logger = logging.getLogger("SteamNFCDesktop")
 
 # The cloud server URL — change this to your deployed domain.
 # Can also be overridden by an env variable STEAM_NFC_SERVER.
-DEFAULT_SERVER = os.environ.get("STEAM_NFC_SERVER", "https://steamcard.up.railway.app/")
+DEFAULT_SERVER = os.environ.get("STEAM_NFC_SERVER", "https://steamcard.up.railway.app")
 
 
 class AppConfig:
@@ -45,6 +45,43 @@ class AppConfig:
     def machine_name(self) -> str:
         import socket
         return self._data.get("machine_name", socket.gethostname())
+
+    @property
+    def machine_id(self) -> str:
+        """
+        Stable, globally unique identifier for this machine.
+        Generated once as a random UUID and persisted to config.json in AppData.
+
+        Why not hostname?
+        Two machines can share the same hostname (e.g. "DESKTOP-1"), which would
+        produce the same deterministic token and cause them to collide on the server.
+        A random UUID is guaranteed unique regardless of machine name.
+
+        It survives:
+          - App reinstalls (config lives in AppData, not the install dir)
+          - Hostname changes
+          - Server redeployments
+
+        Call reset_machine_id() to intentionally rotate it — this invalidates all
+        existing mobile pairings, forcing a fresh QR scan on every paired device.
+        """
+        if "machine_id" not in self._data:
+            import uuid
+            self._data["machine_id"] = str(uuid.uuid4()).replace("-", "")[:24]
+            self._save()
+        return self._data["machine_id"]
+
+    def reset_machine_id(self) -> str:
+        """
+        Generate a brand-new random UUID and persist it.
+        The next token derived from this machine will be completely different,
+        invalidating all existing mobile pairings — they must re-scan the QR code.
+        Returns the new machine_id.
+        """
+        import uuid
+        self._data["machine_id"] = str(uuid.uuid4()).replace("-", "")[:24]
+        self._save()
+        return self._data["machine_id"]
 
     # ── Persistence ───────────────────────────────────────────────────
 

@@ -6,14 +6,14 @@ Execution model
 1. Set up logging
 2. Load / create AppData config
 3. If no pair token → request one from server
-4. Start CloudBridge (WebSocket daemon thread)
-5. Create tkinter root (hidden) + tray icon
-6. Run tkinter mainloop (blocks until exit)
+4. Define ALL callbacks
+5. Start CloudBridge (WebSocket daemon thread)
+6. Create tkinter root (hidden) + tray icon
+7. Run tkinter mainloop (blocks until exit)
 """
 
 import logging
 import os
-import socket
 import sys
 import tkinter as tk
 
@@ -35,7 +35,13 @@ except ImportError:
     _REQUESTS = False
 
 
-def _request_token(server_url: str, machine_name: str) -> str | None:
+# ── Bootstrap logging early ───────────────────────────────────────────────────
+logger = setup_logger()
+
+
+# ── Token helpers ─────────────────────────────────────────────────────────────
+
+def _request_token(server_url: str, machine_name: str, machine_id: str = ""):
     """POST /api/pair and return the token string, or None on failure."""
     if not _REQUESTS:
         logger.error("'requests' package not installed — cannot contact server")
@@ -43,7 +49,7 @@ def _request_token(server_url: str, machine_name: str) -> str | None:
     try:
         r = requests.post(
             f"{server_url}/api/pair",
-            json={"machine_name": machine_name},
+            json={"machine_name": machine_name, "machine_id": machine_id},
             timeout=10,
         )
         r.raise_for_status()
@@ -53,18 +59,19 @@ def _request_token(server_url: str, machine_name: str) -> str | None:
         return None
 
 
-def _refresh_token(server_url: str, machine_name: str, old_token: str = "") -> str | None:
+def _refresh_token(server_url: str, machine_name: str, machine_id: str = "",
+                   old_token: str = ""):
     """
-    POST /api/pair/refresh — always works, even after a server redeployment.
-    The old token is sent as a hint so the server can clean it up, but the
-    server will issue a new token regardless of whether the old one is known.
+    Always returns a fresh token — works even after a server redeployment.
+    With machine_id + STEAM_CARD_SECRET set on server, returns the same
+    deterministic token every time — mobile pairing survives server restarts.
     Falls back to /api/pair if the refresh endpoint fails.
     """
     if not _REQUESTS:
         return None
     for endpoint, payload in [
-        ("/api/pair/refresh", {"token": old_token, "machine_name": machine_name}),
-        ("/api/pair",         {"machine_name": machine_name}),
+        ("/api/pair/refresh", {"token": old_token, "machine_name": machine_name, "machine_id": machine_id}),
+        ("/api/pair",         {"machine_name": machine_name, "machine_id": machine_id}),
     ]:
         try:
             r = requests.post(f"{server_url}{endpoint}", json=payload, timeout=10)
@@ -78,11 +85,9 @@ def _refresh_token(server_url: str, machine_name: str, old_token: str = "") -> s
     return None
 
 
-# ── Bootstrap logging early ───────────────────────────────────────────────────
-logger = setup_logger()
+# ── Main ──────────────────────────────────────────────────────────────────────
 
-
-def main() -> None:
+def main():
     logger.info("=" * 60)
     logger.info("Steam NFC Launcher Desktop starting")
 
@@ -93,11 +98,10 @@ def main() -> None:
 
     # ── Pair token ────────────────────────────────────────────────────
     if not cfg.token:
-        logger.info("No token — requesting from server …")
-        token = _request_token(cfg.server_url, cfg.machine_name)
+        logger.info("No token — requesting from server ...")
+        token = _request_token(cfg.server_url, cfg.machine_name, cfg.machine_id)
         if not token:
             logger.critical("Could not obtain pair token — check server URL in config")
-            # Still launch the UI so user can see the error
         else:
             cfg.token = token
             logger.info("Token received: %s", token)
@@ -111,8 +115,13 @@ def main() -> None:
     root = tk.Tk()
     root.withdraw()
 
-    # ── CloudBridge ───────────────────────────────────────────────────
-    bridge: CloudBridge | None = None
+    # Use a list so inner functions can mutate the bridge reference
+    # without needing 'nonlocal' (more compatible across Python versions)
+    bridge_ref = [None]
+
+    # =========================================================
+    # ALL callbacks defined here — before CloudBridge is built
+    # =========================================================
 
     def _on_connected(token):
         logger.info("Connected to server [%s]", token)
@@ -123,59 +132,69 @@ def main() -> None:
         root.after(0, lambda: tray.notify_connected(False))
 
     def _on_launched(steam_id, game_name, source):
-        logger.info("Game launched: '%s' steam_id=%s source=%s", game_name, steam_id, source)
+        logger.info("Game launched: '%s'  steam_id=%s  source=%s",
+                    game_name, steam_id, source)
+
+    def on_token_expired():
+        """
+        Called by CloudBridge when the server closes the WS with code 4001.
+        Happens after a server redeployment — all in-memory tokens are wiped.
+        Requests a brand-new token and reconnects automatically.
+        """
+        logger.info("Token rejected by server (4001) — requesting new token ...")
+        new = _refresh_token(cfg.server_url, cfg.machine_name, cfg.machine_id, old_token="")
+        if new:
+            cfg.token = new
+            logger.info("Auto-recovered: new token = %s", new)
+            if bridge_ref[0]:
+                bridge_ref[0].update_token(new)
+            root.after(0, tray.notify_token_changed)
+        else:
+            logger.error("Auto-recovery failed — server unreachable")
+
+    def on_refresh():
+        """
+        Refresh pair code.
+        Rotates the machine UUID so the new token is completely different —
+        all previously paired mobile devices must re-scan the QR code.
+        """
+        logger.info("Manual refresh — rotating machine_id to invalidate existing pairings")
+        cfg.reset_machine_id()   # new UUID -> new token -> old mobile pairings expire
+        new = _refresh_token(cfg.server_url, cfg.machine_name, cfg.machine_id,
+                             old_token=cfg.token or "")
+        if new:
+            cfg.token = new
+            logger.info("Token refreshed: %s (all previous pairings invalidated)", new)
+            if bridge_ref[0]:
+                bridge_ref[0].update_token(new)
+            tray.notify_token_changed()
+        else:
+            logger.warning("Token refresh failed — server may be unreachable")
+
+    def on_exit():
+        logger.info("Exiting ...")
+        if bridge_ref[0]:
+            bridge_ref[0].stop()
+        root.after(0, root.quit)
+
+    # =========================================================
+    # CloudBridge — constructed after all callbacks are defined
+    # =========================================================
 
     if cfg.token:
         bridge = CloudBridge(
             server_url       = cfg.server_url,
             token            = cfg.token,
             machine_name     = cfg.machine_name,
+            machine_id       = cfg.machine_id,
             steam_wrapper    = steam,
             on_connected     = _on_connected,
             on_disconnected  = _on_disconnected,
             on_launched      = _on_launched,
             on_token_expired = on_token_expired,
         )
+        bridge_ref[0] = bridge
         bridge.start()
-
-    # ── Refresh pair code handler ──────────────────────────────────────
-    def on_refresh():
-        """
-        Always requests a fresh token — works even after server redeployment.
-        No valid existing token is required.
-        """
-        new = _refresh_token(cfg.server_url, cfg.machine_name, old_token=cfg.token or "")
-        if new:
-            cfg.token = new
-            logger.info("Token refreshed: %s", new)
-            if bridge:
-                bridge.update_token(new)
-            tray.notify_token_changed()
-        else:
-            logger.warning("Token refresh failed — server may be unreachable")
-
-    def on_token_expired():
-        """
-        Called by CloudBridge when the server rejects our token (close code 4001).
-        This happens after a server redeployment when all in-memory tokens are gone.
-        Automatically requests a new token and reconnects — no user action needed.
-        """
-        logger.info("Token expired (server redeployment?) — auto-requesting new token …")
-        new = _refresh_token(cfg.server_url, cfg.machine_name, old_token="")
-        if new:
-            cfg.token = new
-            logger.info("Auto-recovered with new token: %s", new)
-            if bridge:
-                bridge.update_token(new)
-            tray.notify_token_changed()
-        else:
-            logger.error("Auto-recovery failed — server may be unreachable")
-
-    def on_exit():
-        logger.info("Exiting …")
-        if bridge:
-            bridge.stop()
-        root.after(0, root.quit)
 
     # ── Tray ──────────────────────────────────────────────────────────
     tray = TrayManager(
@@ -184,11 +203,10 @@ def main() -> None:
         get_server   = lambda: cfg.server_url,
         on_refresh   = on_refresh,
         on_exit      = on_exit,
-        is_connected = lambda: bridge.is_connected if bridge else False,
+        is_connected = lambda: bridge_ref[0].is_connected if bridge_ref[0] else False,
     )
     tray.start()
 
-    # Show status window immediately on first launch (no token yet)
     if not cfg.token:
         root.after(500, tray._status_win.show)
 
@@ -199,8 +217,8 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("KeyboardInterrupt")
     finally:
-        if bridge:
-            bridge.stop()
+        if bridge_ref[0]:
+            bridge_ref[0].stop()
         logger.info("Steam NFC Launcher exited")
 
 

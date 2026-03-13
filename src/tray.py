@@ -37,7 +37,25 @@ except ImportError:
 
 # ── Tray icon image ────────────────────────────────────────────────────────────
 
+def _icon_path() -> str:
+    """
+    Resolve the icon.ico path whether running from source or as a PyInstaller bundle.
+    PyInstaller extracts --add-data files to sys._MEIPASS at runtime.
+    """
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "assets", "icon.ico")
+
+
 def _build_tray_icon(size: int = 64) -> "Image.Image":
+    # Prefer the bundled ICO so the tray icon matches the taskbar/desktop icon
+    ico = _icon_path()
+    if os.path.isfile(ico):
+        try:
+            img = Image.open(ico)
+            img = img.convert("RGBA").resize((size, size), Image.LANCZOS)
+            return img
+        except Exception:
+            pass  # fall through to drawn fallback
     img  = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     draw.ellipse([2, 2, size-2, size-2], fill=(23, 147, 209, 255))
@@ -313,7 +331,7 @@ class TrayManager:
 
         img  = _build_tray_icon()
         menu = pystray.Menu(
-            pystray.MenuItem("Steam NFC Launcher", None, enabled=False),
+            pystray.MenuItem("Steam Card", None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Show Status / QR", self._cb_show, default=True),
             pystray.MenuItem("Refresh Pair Code", self._cb_refresh),

@@ -39,17 +39,19 @@ class CloudBridge:
     def __init__(
         self,
         server_url:     str,
-        token:          str,
-        machine_name:   str,
-        steam_wrapper,
-        on_connected:    Optional[Callable] = None,
+        token:            str,
+        machine_name:     str,
+        steam_wrapper     = None,
+        machine_id:       str = "",
+        on_connected:     Optional[Callable] = None,
         on_disconnected: Optional[Callable] = None,
         on_launched:     Optional[Callable] = None,
         on_token_expired: Optional[Callable] = None,
     ) -> None:
-        self._server       = server_url.rstrip("/")
-        self._token        = token
-        self._machine      = machine_name
+        self._server      = server_url.rstrip("/")
+        self._token       = token
+        self._machine     = machine_name
+        self._machine_id  = machine_id
         self._steam        = steam_wrapper
 
         self.on_connected    = on_connected    or (lambda t: None)
@@ -88,7 +90,7 @@ class CloudBridge:
         """Hot-swap the pair token (called after a refresh)."""
         logger.info("CloudBridge token updated: %s → %s", self._token, new_token)
         self._token   = new_token
-        self._running = False          # triggers reconnect loop exit
+        self._running = False    # triggers reconnect loop exit — new loop picks up new token
         time.sleep(0.5)
         self._running = True
         t = threading.Thread(target=self._run_loop, daemon=True, name="CloudBridge")
@@ -112,7 +114,7 @@ class CloudBridge:
     async def _connect(self) -> None:
         # Convert http(s) → ws(s)
         base = self._server.replace("https://", "wss://").replace("http://", "ws://")
-        url  = f"{base}/ws/{self._token}?machine={self._machine}"
+        url  = f"{base}/ws/{self._token}?machine={self._machine}&machine_id={self._machine_id}"
         logger.info("CloudBridge connecting: %s", url)
 
         try:
@@ -132,7 +134,16 @@ class CloudBridge:
                     await self._handle(ws, raw)
 
         except websockets.exceptions.InvalidStatusCode as exc:
-            # HTTP-level rejection (e.g. 403)
+            # HTTP 403 means the server received the WS upgrade but rejected it
+            # before sending a proper close frame — treat it as token expired.
+            # (Happens on older server versions or if accept()+close() ordering is wrong.)
+            status = getattr(exc, "status_code", None)
+            if status == 403:
+                logger.warning("CloudBridge: token rejected by server (HTTP 403) — requesting new token")
+                self._set_connected(False)
+                self.on_token_expired()
+                time.sleep(3)
+                return
             logger.warning("CloudBridge HTTP rejection: %s", exc)
             raise
         except websockets.exceptions.ConnectionClosedError as exc:
@@ -141,8 +152,7 @@ class CloudBridge:
                 self._set_connected(False)
                 self.on_token_expired()
                 # Pause reconnect loop — main.py will call update_token() with a fresh one
-                import time as _time
-                _time.sleep(3)
+                time.sleep(3)
                 return
             raise
 
