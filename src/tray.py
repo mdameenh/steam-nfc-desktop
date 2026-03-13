@@ -12,6 +12,7 @@ Status window shows:
 import logging
 import os
 import socket
+import sys
 import threading
 import tkinter as tk
 from tkinter import font as tkfont

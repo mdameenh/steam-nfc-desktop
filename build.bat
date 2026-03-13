@@ -1,6 +1,6 @@
 @echo off
 :: =============================================================================
-:: build.bat — Steam Card Desktop
+:: build.bat - Steam Card Desktop
 :: =============================================================================
 setlocal EnableDelayedExpansion
 
@@ -44,27 +44,51 @@ if /i "%CMD%"=="run" (
 :: ── dist ─────────────────────────────────────────────────────────────────────
 if /i "%CMD%"=="dist" (
     if not exist "%PY%" ( echo [!] Run "build.bat install" first. & exit /b 1 )
+
     echo [*] Installing PyInstaller ...
     "%PIP%" install pyinstaller --quiet
 
+    :: Generate assets folder and icon if missing
+    if not exist "%ROOT%assets" mkdir "%ROOT%assets"
+    if not exist "%ICON%" (
+        echo [*] Generating icon.ico ...
+        "%PY%" "%ROOT%src\make_icon.py"
+    )
+
     echo [*] Building SteamCard.exe ...
-    "%PY%" -m PyInstaller ^
-        --noconfirm ^
-        --onefile ^
-        --windowed ^
-        --name "SteamCard" ^
-        --icon "%ICON%" ^
-        --hidden-import pystray._win32 ^
-        --hidden-import PIL._tkinter_finder ^
-        --hidden-import qrcode.image.pil ^
-        --hidden-import websockets ^
-        --add-data "%ROOT%assets;assets" ^
-        "%ROOT%src\main.py"
+
+    if exist "%ICON%" (
+        echo [*] Using icon: %ICON%
+        "%PY%" -m PyInstaller ^
+            --noconfirm ^
+            --onefile ^
+            --windowed ^
+            --name "SteamCard" ^
+            --icon "%ICON%" ^
+            --add-data "%ROOT%assets;assets" ^
+            --hidden-import pystray._win32 ^
+            --hidden-import PIL._tkinter_finder ^
+            --hidden-import qrcode.image.pil ^
+            --hidden-import websockets ^
+            "%ROOT%src\main.py"
+    ) else (
+        echo [~] icon.ico not found - building without custom icon
+        "%PY%" -m PyInstaller ^
+            --noconfirm ^
+            --onefile ^
+            --windowed ^
+            --name "SteamCard" ^
+            --hidden-import pystray._win32 ^
+            --hidden-import PIL._tkinter_finder ^
+            --hidden-import qrcode.image.pil ^
+            --hidden-import websockets ^
+            "%ROOT%src\main.py"
+    )
 
     if exist "%ROOT%dist\SteamCard.exe" (
         echo [+] Built: dist\SteamCard.exe
     ) else (
-        echo [!] Build failed — check output above.
+        echo [!] Build failed - check output above.
         exit /b 1
     )
     goto :eof
@@ -72,11 +96,9 @@ if /i "%CMD%"=="dist" (
 
 :: ── installer ────────────────────────────────────────────────────────────────
 if /i "%CMD%"=="installer" (
-    :: Build the exe first
     call "%ROOT%build.bat" dist
     if not exist "%ROOT%dist\SteamCard.exe" ( echo [!] dist\SteamCard.exe missing. & exit /b 1 )
 
-    :: Find Inno Setup compiler (ISCC.exe)
     set "ISCC="
     for %%P in (
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -88,18 +110,18 @@ if /i "%CMD%"=="installer" (
 
     if not defined ISCC (
         echo [!] Inno Setup not found.
-        echo     Download free from: https://jrsoftware.org/isdl.php
+        echo     Download from: https://jrsoftware.org/isdl.php
         echo     Then re-run: build.bat installer
         exit /b 1
     )
 
-    echo [*] Compiling installer with Inno Setup ...
+    echo [*] Compiling installer ...
     "%ISCC%" "%ROOT%installer\SteamCard.iss"
 
     if exist "%ROOT%dist\SteamCard-Setup.exe" (
         echo [+] Installer: dist\SteamCard-Setup.exe
     ) else (
-        echo [!] Inno Setup failed — check output above.
+        echo [!] Inno Setup failed - check output above.
         exit /b 1
     )
     goto :eof
@@ -111,22 +133,22 @@ if /i "%CMD%"=="msix" (
     if not exist "%ROOT%dist\SteamCard.exe" ( echo [!] Build dist first. & exit /b 1 )
     echo [*] Packaging MSIX ...
     if not exist "%ROOT%msix_staging" mkdir "%ROOT%msix_staging"
-    copy "%ROOT%dist\SteamCard.exe"     "%ROOT%msix_staging\"
-    copy "%ROOT%Package.appxmanifest"   "%ROOT%msix_staging\"
-    xcopy /E /I /Q "%ROOT%assets"       "%ROOT%msix_staging\assets"
+    copy "%ROOT%dist\SteamCard.exe"    "%ROOT%msix_staging\"
+    copy "%ROOT%Package.appxmanifest"  "%ROOT%msix_staging\"
+    xcopy /E /I /Q "%ROOT%assets"      "%ROOT%msix_staging\assets"
     MakeAppx.exe pack /d "%ROOT%msix_staging" /p "%ROOT%dist\SteamCard.msix" /nv
     echo [+] MSIX: dist\SteamCard.msix
-    echo [!] Sign with SignTool before installing:
+    echo [!] Sign before installing:
     echo     SignTool sign /fd SHA256 /a dist\SteamCard.msix
     goto :eof
 )
 
 :: ── clean ─────────────────────────────────────────────────────────────────────
 if /i "%CMD%"=="clean" (
-    if exist "%VENV%"            rd /s /q "%VENV%"
-    if exist "%ROOT%dist"        rd /s /q "%ROOT%dist"
-    if exist "%ROOT%build"       rd /s /q "%ROOT%build"
-    if exist "%ROOT%msix_staging" rd /s /q "%ROOT%msix_staging"
+    if exist "%VENV%"              rd /s /q "%VENV%"
+    if exist "%ROOT%dist"          rd /s /q "%ROOT%dist"
+    if exist "%ROOT%build"         rd /s /q "%ROOT%build"
+    if exist "%ROOT%msix_staging"  rd /s /q "%ROOT%msix_staging"
     del /q "%ROOT%*.spec" 2>nul
     echo [+] Cleaned.
     goto :eof
