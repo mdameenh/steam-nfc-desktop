@@ -9,6 +9,10 @@ on:
       - "v*.*.*"
   workflow_dispatch:
 
+# Required to create releases and upload assets
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build SteamCard.exe
@@ -85,7 +89,7 @@ jobs:
 
             ### Changelog
             See [CHANGELOG.md](CHANGELOG.md) for details.
-          files: dist\SteamCard.exe
+          files: dist/SteamCard.exe
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
         env:
