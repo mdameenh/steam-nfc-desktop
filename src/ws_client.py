@@ -45,6 +45,7 @@ class CloudBridge:
         on_connected:    Optional[Callable] = None,
         on_disconnected: Optional[Callable] = None,
         on_launched:     Optional[Callable] = None,
+        on_token_expired: Optional[Callable] = None,
     ) -> None:
         self._server       = server_url.rstrip("/")
         self._token        = token
@@ -54,6 +55,9 @@ class CloudBridge:
         self.on_connected    = on_connected    or (lambda t: None)
         self.on_disconnected = on_disconnected or (lambda t: None)
         self.on_launched     = on_launched     or (lambda *a: None)
+        # Fired when the server rejects the token (code 4001).
+        # main.py should request a new token and call update_token().
+        self.on_token_expired: Callable = on_token_expired or (lambda: None)
 
         self._running = False
         self._thread:  Optional[threading.Thread] = None
@@ -111,20 +115,36 @@ class CloudBridge:
         url  = f"{base}/ws/{self._token}?machine={self._machine}"
         logger.info("CloudBridge connecting: %s", url)
 
-        async with websockets.connect(
-            url,
-            ping_interval=25,
-            ping_timeout=15,
-            close_timeout=5,
-        ) as ws:
-            self._ws = ws
-            self._set_connected(True)
-            logger.info("CloudBridge connected ✓")
+        try:
+            async with websockets.connect(
+                url,
+                ping_interval=25,
+                ping_timeout=15,
+                close_timeout=5,
+            ) as ws:
+                self._ws = ws
+                self._set_connected(True)
+                logger.info("CloudBridge connected ✓")
 
-            async for raw in ws:
-                if not self._running:
-                    break
-                await self._handle(ws, raw)
+                async for raw in ws:
+                    if not self._running:
+                        break
+                    await self._handle(ws, raw)
+
+        except websockets.exceptions.InvalidStatusCode as exc:
+            # HTTP-level rejection (e.g. 403)
+            logger.warning("CloudBridge HTTP rejection: %s", exc)
+            raise
+        except websockets.exceptions.ConnectionClosedError as exc:
+            if exc.rcvd and exc.rcvd.code == 4001:
+                logger.warning("CloudBridge: token rejected by server (4001) — requesting new token")
+                self._set_connected(False)
+                self.on_token_expired()
+                # Pause reconnect loop — main.py will call update_token() with a fresh one
+                import time as _time
+                _time.sleep(3)
+                return
+            raise
 
         self._set_connected(False)
 

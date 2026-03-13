@@ -1,0 +1,72 @@
+# =============================================================================
+# Steam NFC Launcher — root .gitignore
+# =============================================================================
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# ── Virtual environments ──────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+.env/
+
+# ── Build artefacts ───────────────────────────────────────────────────────────
+dist/
+build/
+*.egg-info/
+*.egg
+*.spec
+msix_staging/
+
+# ── PyInstaller ───────────────────────────────────────────────────────────────
+*.manifest
+
+# ── Runtime files (per-machine, never version-control) ───────────────────────
+server/logs/
+desktop/logs/
+server/config/games.json
+server/certs/
+
+# ── Desktop AppData config (generated at runtime) ────────────────────────────
+desktop/src/__pycache__/
+desktop/.venv/
+desktop/dist/
+desktop/build/
+desktop/*.spec
+desktop/msix_staging/
+desktop/logs/
+
+# ── Server runtime ────────────────────────────────────────────────────────────
+server/.venv/
+server/dist/
+server/build/
+server/logs/
+server/__pycache__/
+
+# ── IDE / editor ──────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# ── CMake ─────────────────────────────────────────────────────────────────────
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+_deps/
+
+# ── Testing / coverage ────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/

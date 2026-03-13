@@ -67,7 +67,7 @@ def _make_qr_image(data: str, box_size: int = 6) -> "Image.Image":
     )
     qr.add_data(data)
     qr.make(fit=True)
-    return qr.make_image(fill_color="#00ff87", back_color="#0a120d").convert("RGB")
+    return qr.make_image(fill_color="#000000", back_color="#ffffff").convert("RGB")
 
 
 # ── Status window ──────────────────────────────────────────────────────────────
@@ -246,17 +246,12 @@ class StatusWindow:
         if not token:
             return
 
-        import json as _json
-        payload = _json.dumps({
-            "token":  token,
-            "server": self._get_server(),
-        })
-
         self._token_lbl.configure(text=f"TOKEN: {token}")
 
-        qr_img = _make_qr_image(payload, box_size=6)
-        # Resize to fixed 200×200 for the UI
-        qr_img = qr_img.resize((200, 200), Image.NEAREST)
+        # Plain token only — simpler QR = faster, more reliable scanning
+        qr_img = _make_qr_image(token, box_size=8)
+        # Resize cleanly to fixed size
+        qr_img = qr_img.resize((220, 220), Image.LANCZOS)
 
         from PIL import ImageTk
         self._qr_photo = ImageTk.PhotoImage(qr_img)

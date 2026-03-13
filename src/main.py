@@ -53,21 +53,29 @@ def _request_token(server_url: str, machine_name: str) -> str | None:
         return None
 
 
-def _refresh_token(server_url: str, old_token: str, machine_name: str) -> str | None:
-    """POST /api/pair/refresh and return the new token, or None."""
+def _refresh_token(server_url: str, machine_name: str, old_token: str = "") -> str | None:
+    """
+    POST /api/pair/refresh — always works, even after a server redeployment.
+    The old token is sent as a hint so the server can clean it up, but the
+    server will issue a new token regardless of whether the old one is known.
+    Falls back to /api/pair if the refresh endpoint fails.
+    """
     if not _REQUESTS:
         return None
-    try:
-        r = requests.post(
-            f"{server_url}/api/pair/refresh",
-            json={"token": old_token},
-            timeout=10,
-        )
-        r.raise_for_status()
-        return r.json()["token"]
-    except Exception as exc:
-        logger.error("Failed to refresh token: %s", exc)
-        return None
+    for endpoint, payload in [
+        ("/api/pair/refresh", {"token": old_token, "machine_name": machine_name}),
+        ("/api/pair",         {"machine_name": machine_name}),
+    ]:
+        try:
+            r = requests.post(f"{server_url}{endpoint}", json=payload, timeout=10)
+            r.raise_for_status()
+            token = r.json().get("token")
+            if token:
+                logger.info("Token obtained via %s: %s", endpoint, token)
+                return token
+        except Exception as exc:
+            logger.warning("Token request to %s failed: %s", endpoint, exc)
+    return None
 
 
 # ── Bootstrap logging early ───────────────────────────────────────────────────
@@ -119,21 +127,24 @@ def main() -> None:
 
     if cfg.token:
         bridge = CloudBridge(
-            server_url   = cfg.server_url,
-            token        = cfg.token,
-            machine_name = cfg.machine_name,
-            steam_wrapper = steam,
-            on_connected    = _on_connected,
-            on_disconnected = _on_disconnected,
-            on_launched     = _on_launched,
+            server_url       = cfg.server_url,
+            token            = cfg.token,
+            machine_name     = cfg.machine_name,
+            steam_wrapper    = steam,
+            on_connected     = _on_connected,
+            on_disconnected  = _on_disconnected,
+            on_launched      = _on_launched,
+            on_token_expired = on_token_expired,
         )
         bridge.start()
 
     # ── Refresh pair code handler ──────────────────────────────────────
     def on_refresh():
-        old = cfg.token or ""
-        new = _refresh_token(cfg.server_url, old, cfg.machine_name) if old else \
-              _request_token(cfg.server_url, cfg.machine_name)
+        """
+        Always requests a fresh token — works even after server redeployment.
+        No valid existing token is required.
+        """
+        new = _refresh_token(cfg.server_url, cfg.machine_name, old_token=cfg.token or "")
         if new:
             cfg.token = new
             logger.info("Token refreshed: %s", new)
@@ -141,7 +152,24 @@ def main() -> None:
                 bridge.update_token(new)
             tray.notify_token_changed()
         else:
-            logger.warning("Token refresh failed")
+            logger.warning("Token refresh failed — server may be unreachable")
+
+    def on_token_expired():
+        """
+        Called by CloudBridge when the server rejects our token (close code 4001).
+        This happens after a server redeployment when all in-memory tokens are gone.
+        Automatically requests a new token and reconnects — no user action needed.
+        """
+        logger.info("Token expired (server redeployment?) — auto-requesting new token …")
+        new = _refresh_token(cfg.server_url, cfg.machine_name, old_token="")
+        if new:
+            cfg.token = new
+            logger.info("Auto-recovered with new token: %s", new)
+            if bridge:
+                bridge.update_token(new)
+            tray.notify_token_changed()
+        else:
+            logger.error("Auto-recovery failed — server may be unreachable")
 
     def on_exit():
         logger.info("Exiting …")
